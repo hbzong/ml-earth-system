@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numcodecs
 import numpy as np
 import pandas as pd
 import pytest
@@ -15,6 +16,8 @@ from earthml.data.era5 import (
     climatology_at,
     compute_climatology,
     compute_norm_stats,
+    load_fields,
+    load_or_compute_climatology,
     stack_variables,
 )
 
@@ -90,3 +93,42 @@ def test_dataset_windows():
 def test_dataset_stride():
     data = np.zeros((20, 1, 2, 2), dtype=np.float32)
     assert len(ERA5Dataset(data, history=1, rollout_steps=1, stride=4)) == 5
+
+
+def _blosc_v2_store(lat, lon, tmp_path):
+    """Write a WB2-like store as the real one is: zarr v2 with numcodecs compressors."""
+    store = tmp_path / "store.zarr"
+    ds = _wb2_like(lat, lon)
+    enc = {v: {"compressors": (numcodecs.Blosc(),)} for v in [*ds.data_vars, *ds.coords]}
+    ds.to_zarr(store, zarr_format=2, encoding=enc)
+    return store
+
+
+def test_load_fields_cache_roundtrip_and_repair(lat, lon, tmp_path, monkeypatch):
+    monkeypatch.setenv("EARTHML_DATA_DIR", str(tmp_path / "cache"))
+    store = _blosc_v2_store(lat, lon, tmp_path)
+    variables = [VariableSpec("geopotential", 500), VariableSpec("2m_temperature")]
+    args = (variables, "2018-01-01", "2018-01-01T18")
+
+    first = load_fields(*args, store=str(store))
+    (cache_path,) = (tmp_path / "cache").glob("*.zarr")
+    assert not list((tmp_path / "cache").glob("*.tmp"))
+
+    # Simulate an interrupted write: data array present, coordinates missing.
+    xr.Dataset({"fields": (first.dims, first.values)}).to_zarr(cache_path, mode="w")
+    repaired = load_fields(*args, store=str(store))
+    assert np.issubdtype(repaired["time"].dtype, np.datetime64)
+    xr.testing.assert_identical(repaired, first)
+    xr.testing.assert_identical(load_fields(*args, store=str(store)), first)
+
+
+def test_climatology_cache_from_blosc_store(lat, lon, tmp_path, monkeypatch):
+    monkeypatch.setenv("EARTHML_DATA_DIR", str(tmp_path / "cache"))
+    store = str(_blosc_v2_store(lat, lon, tmp_path))
+    variables = [VariableSpec("geopotential", 500), VariableSpec("2m_temperature")]
+    splits = {"train": ("2018-01-01", "2018-01-01T18")}
+
+    clim = load_or_compute_climatology(variables, splits, store=store)
+    cached = load_or_compute_climatology(variables, splits, store=store)
+    xr.testing.assert_identical(cached, clim)
+    assert clim.dims == ("dayofyear", "hour", "channel", "lat", "lon")

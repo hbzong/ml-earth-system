@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -145,20 +146,60 @@ def load_fields(
     cache_path = data_dir() / f"era5_64x32_{_variables_key(variables)}_{start}_{end}.zarr".replace(
         ":", ""
     )
-    if cache and cache_path.exists():
-        logger.info("Loading cached fields from %s", cache_path)
-        da = xr.open_zarr(cache_path)["fields"].load()
-    else:
+    da = _read_cache(cache_path) if cache else None
+    if da is None:
         ds = open_store(store)
         da = stack_variables(ds, variables).sel(time=slice(start, end))
         logger.info("Downloading %s (%.1f MB)...", dict(da.sizes), da.nbytes / 1e6)
         da = da.astype(np.float32).load()
         if cache:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            da.to_dataset().to_zarr(cache_path, mode="w")
-            logger.info("Cached fields to %s", cache_path)
+            _write_cache(da, cache_path)
     check_time_axis(da)
     return da
+
+
+def _read_cache(
+    cache_path: Path,
+    name: str = "fields",
+    coords: Sequence[str] = ("time", "channel", "lat", "lon"),
+) -> xr.DataArray | None:
+    """Load cached array ``name``, or return ``None`` if it is missing or incomplete.
+
+    An incomplete cache (e.g. from an interrupted write) lacks some of ``coords``
+    (or has a non-datetime ``time``); it is deleted so the caller rebuilds it.
+    """
+    if not cache_path.exists():
+        return None
+    try:
+        da = xr.open_zarr(cache_path, consolidated=None)[name]
+        ok = all(c in da.coords for c in coords) and (
+            "time" not in coords or np.issubdtype(da["time"].dtype, np.datetime64)
+        )
+    except (OSError, KeyError, ValueError) as err:
+        logger.warning("Could not read cache %s (%s)", cache_path, err)
+        ok = False
+    if not ok:
+        logger.warning("Cache %s is incomplete; deleting and rebuilding", cache_path)
+        shutil.rmtree(cache_path)
+        return None
+    logger.info("Loading cached %s from %s", name, cache_path)
+    return da.load()
+
+
+def _write_cache(da: xr.DataArray, cache_path: Path) -> None:
+    """Write ``da`` (which must be named) to ``cache_path`` atomically (temp dir, then rename)."""
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = cache_path.with_name(cache_path.name + ".tmp")
+    if tmp_path.exists():
+        shutil.rmtree(tmp_path)
+    # Drop encoding inherited from the source store (zarr v2 numcodecs compressors),
+    # which zarr v3 rejects; the cache uses zarr's defaults instead.
+    ds = da.to_dataset()
+    for var in ds.variables.values():
+        var.encoding = {}
+    ds.to_zarr(tmp_path, mode="w")
+    tmp_path.rename(cache_path)
+    logger.info("Cached %s to %s", da.name, cache_path)
 
 
 def check_time_axis(da: xr.DataArray, step: np.timedelta64 = TIME_STEP) -> None:
@@ -312,13 +353,12 @@ def load_or_compute_climatology(
 ) -> xr.DataArray:
     """Return cached training-period climatology, computing it if needed."""
     path = data_dir() / f"climatology_{_variables_key(variables)}.zarr"
-    if path.exists():
-        return xr.open_zarr(path)["climatology"].load()
+    clim = _read_cache(path, "climatology", ("dayofyear", "hour", "channel", "lat", "lon"))
+    if clim is not None:
+        return clim
     clim = compute_climatology(load_split(variables, "train", splits, **kwargs))
     clim.name = "climatology"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    clim.to_dataset().to_zarr(path, mode="w")
-    logger.info("Saved climatology to %s", path)
+    _write_cache(clim, path)
     return clim
 
 
