@@ -1,0 +1,166 @@
+# CLAUDE.md — ml-earth-system
+
+## Project purpose
+
+A personal learning and portfolio repo: reproducing and extending ML weather and
+climate models, with a focus on ocean emulation on unstructured meshes.
+
+The owner is an experienced numerical ocean modeler (ROMS, SCHISM, SWAN, ADCIRC)
+moving into ML for the Earth system. The repo follows a 12-week study plan:
+
+- **Phase 1 (weeks 1–4, current):** deterministic AI weather models on coarse ERA5
+  — baselines → UNet → mini-GraphCast-style GNN with rollout training.
+- Phase 2 (weeks 5–8): probabilistic models (diffusion ensembles), CRPS, extreme
+  value statistics, multi-GPU training.
+- Phase 3 (weeks 9–12): graph-partition-tree ocean emulator on public NOAA STOFS data.
+
+Only Phase 1 exists now. Do not create Phase 2 or 3 folders until asked.
+
+## Working agreement with Claude Code
+
+This is a learning repo. The owner writes the core ML by hand.
+
+- **Claude writes:** scaffolding, packaging, configs, data loading boilerplate,
+  CLI wiring, plotting, logging, tests, CI, docs.
+- **Claude does NOT write unless explicitly asked:** model architectures
+  (`models/unet.py`, `models/gnn.py`, `models/mesh.py`), loss functions, and the
+  rollout training logic (`training/rollout.py`). For these, create stub files with
+  a module docstring, function/class signatures with type hints, docstrings that
+  describe inputs/outputs and tensor shapes, and `raise NotImplementedError`.
+- When asked to review the owner's model code, explain issues and suggest fixes;
+  do not silently rewrite whole files.
+- Keep changes small and focused; one concern per commit.
+
+## Directory layout (Phase 1)
+
+```
+ml-earth-system/
+├── CLAUDE.md
+├── README.md
+├── pyproject.toml
+├── .gitignore
+├── src/earthml/
+│   ├── __init__.py
+│   ├── data/
+│   │   ├── __init__.py
+│   │   └── era5.py              # WeatherBench2 ERA5 5.625° zarr loader, normalization, splits
+│   ├── metrics/
+│   │   ├── __init__.py
+│   │   └── deterministic.py     # latitude-weighted RMSE and ACC
+│   ├── models/
+│   │   ├── __init__.py
+│   │   ├── baselines.py         # persistence, climatology (Claude may implement)
+│   │   ├── unet.py              # STUB ONLY — owner implements
+│   │   ├── mesh.py              # STUB ONLY — icosahedral mesh + grid↔mesh edges
+│   │   └── gnn.py               # STUB ONLY — encode–process–decode GNN
+│   ├── training/
+│   │   ├── __init__.py
+│   │   ├── trainer.py           # generic loop, checkpointing, logging (Claude may implement)
+│   │   └── rollout.py           # STUB ONLY — autoregressive rollout + multi-step loss
+│   └── viz/
+│       ├── __init__.py
+│       └── plots.py             # RMSE/ACC vs lead time, error maps
+├── projects/01-weather-baselines/
+│   ├── configs/
+│   │   ├── baselines.yaml
+│   │   ├── unet.yaml
+│   │   └── gnn.yaml
+│   ├── train.py                 # thin: load config → call earthml
+│   ├── evaluate.py              # thin: writes results/scorecard.md + figures
+│   └── results/
+│       ├── scorecard.md
+│       └── figures/.gitkeep
+├── notes/
+│   ├── README.md                # index table
+│   ├── _template.md
+│   ├── evaluation/weatherbench2.md
+│   ├── weather/fourcastnet-sfno.md
+│   ├── weather/graphcast.md
+│   ├── weather/pangu-aurora.md
+│   ├── methods/meshgraphnets.md
+│   └── ocean/xihe.md
+└── tests/
+    ├── __init__.py
+    ├── conftest.py              # tiny synthetic lat-lon fields
+    └── test_metrics.py
+```
+
+Note files start from `_template.md` with the paper title, link and empty sections.
+The owner writes the content; Claude does not fill in paper summaries.
+
+## Data
+
+- Source: WeatherBench 2 ERA5 at 5.625° (64×32 grid), read lazily from the public
+  zarr store on Google Cloud Storage via `xarray` + `gcsfs` (anonymous access).
+- Variables for Phase 1: `geopotential` at 500 hPa (Z500), `temperature` at 850 hPa
+  (T850), `2m_temperature` (T2m). Keep the variable list configurable.
+- Time step: 6 hours.
+- Splits (WeatherBench convention): train 1979–2015, validation 2016–2017, test 2018.
+- Normalization: per-variable mean/std computed on the training split only; cache
+  stats to a small JSON file.
+- Optional local cache directory set by env var `EARTHML_DATA_DIR`; default `./data/`.
+- Never commit data, checkpoints or large outputs.
+
+## Metrics (must be correct — test them)
+
+- Latitude weights: `w = cos(lat) / mean(cos(lat))`.
+- RMSE: `sqrt(mean_over_time( weighted_mean_over_space( (f - o)^2 ) ))`.
+- ACC: anomaly correlation with anomalies relative to the training-period
+  climatology (day-of-year × hour-of-day), latitude-weighted.
+- Report per variable, per lead time (6 h steps out to 10 days).
+- Tests: perfect forecast → RMSE 0, ACC 1; constant offset → RMSE equals offset;
+  weights sum check; shape checks.
+
+## Scorecard format
+
+`projects/01-weather-baselines/results/scorecard.md` is a markdown table per variable:
+rows = models (persistence, climatology, UNet, GNN), columns = lead days 1, 3, 5, 7, 10,
+values = RMSE (and a second table for ACC). Generated by `evaluate.py`; include the
+date and git commit hash at the top.
+
+## Tech stack and conventions
+
+- Python ≥ 3.11. Package name `earthml`, src layout, installed with `pip install -e .`.
+- Core deps: `torch`, `torch-geometric`, `xarray`, `zarr`, `gcsfs`, `numpy`,
+  `pyyaml`, `matplotlib`. Dev deps: `pytest`, `ruff`, `mypy`.
+- Configs in YAML; `train.py` and `evaluate.py` take `--config path`.
+- Type hints on public functions; docstrings state tensor shapes, e.g.
+  `x: (batch, channels, lat, lon)`.
+- Use `pathlib`, `logging` (not print) in library code.
+- Seeds set via config for reproducibility.
+- Formatting and lint: `ruff format` and `ruff check`.
+- Keep `train.py` / `evaluate.py` thin; all reusable logic lives in `src/earthml`.
+
+## Commands
+
+```bash
+pip install -e ".[dev]"
+pytest -q
+ruff check . && ruff format --check .
+python projects/01-weather-baselines/evaluate.py --config projects/01-weather-baselines/configs/baselines.yaml
+python projects/01-weather-baselines/train.py --config projects/01-weather-baselines/configs/unet.yaml
+```
+
+## .gitignore must include
+
+`data/`, `*.zarr`, `*.nc`, `checkpoints/`, `runs/`, `wandb/`, `mlruns/`,
+`__pycache__/`, `.ipynb_checkpoints/`, `.env`, `*.pt` (except tiny test fixtures).
+
+## Hard rules
+
+- No proprietary or employer data or code — public datasets only.
+- No secrets or credentials in the repo.
+- No large files (> 1 MB) committed; figures saved as compressed PNG.
+- Don't add CI, Docker or pre-commit yet; they come later in a separate DevOps plan.
+
+## First task for Claude Code
+
+1. Create the Phase 1 tree above with `pyproject.toml`, `.gitignore` and a README
+   containing the tagline: "ML for weather, climate and ocean: reproducing AI
+   forecast models and building emulators on unstructured ocean meshes."
+2. Implement `data/era5.py`, `metrics/deterministic.py`, `models/baselines.py`,
+   `viz/plots.py`, `training/trainer.py`, `evaluate.py`, `train.py`, and tests.
+3. Create stubs (signatures + docstrings + `NotImplementedError`) for `unet.py`,
+   `mesh.py`, `gnn.py`, `rollout.py`.
+4. Create note files from `_template.md` with title and paper link only.
+5. Run `pytest` and `ruff`, then stop and summarize what was created.

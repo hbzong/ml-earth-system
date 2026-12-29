@@ -1,0 +1,29 @@
+# Data and model outputs (never commit)
+data/
+!src/earthml/data/
+*.zarr
+*.nc
+checkpoints/
+runs/
+wandb/
+mlruns/
+*.pt
+!tests/fixtures/*.pt
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Secrets / local
+.env
+.DS_Store

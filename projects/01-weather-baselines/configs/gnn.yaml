@@ -1,0 +1,48 @@
+# Mini-GraphCast: encode-process-decode GNN on an icosahedral multi-mesh.
+seed: 0
+
+data:
+  store: gs://weatherbench2/datasets/era5/1959-2023_01_10-6h-64x32_equiangular_conservative.zarr
+  cache: true  # local zarr cache under $EARTHML_DATA_DIR (default ./data)
+  variables:
+    - {name: geopotential, level: 500, short: z500}
+    - {name: temperature, level: 850, short: t850}
+    - {name: 2m_temperature, short: t2m}
+  splits:
+    train: ["1979-01-01", "2015-12-31T18"]
+    val: ["2016-01-01", "2017-12-31T18"]
+    test: ["2018-01-01", "2018-12-31T18"]
+
+model:
+  name: gnn
+  history: 2
+  latent_dim: 128
+  n_processor_layers: 8
+  mesh_refinement: 4    # lat/lon are injected by train.py from the data grid
+
+training:
+  checkpoint_dir: ../checkpoints/gnn
+  epochs: 20
+  batch_size: 8
+  num_workers: 2
+  sample_stride: 1
+  rollout_steps: 4      # GraphCast-style multi-step loss; raise as training stabilises
+  lr: 1.0e-3
+  weight_decay: 1.0e-5
+  grad_clip: 32.0
+  scheduler: cosine
+  log_every: 200
+  device: auto
+
+evaluate:
+  split: test
+  models: [{name: gnn, checkpoint: ../checkpoints/gnn/best.pt}]
+  max_lead_steps: 40        # 6 h steps -> 10 days
+  init_stride_steps: 2      # 00 and 12 UTC initialisations
+  batch_size: 32
+  table_lead_days: [1, 3, 5, 7, 10]
+  map_lead_days: [3, 5]
+  device: auto
+
+output:
+  results_dir: ../results
