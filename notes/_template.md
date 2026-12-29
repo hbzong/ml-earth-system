@@ -1,10 +1,5 @@
 # {Paper title}
 
-- **Authors / year:**
-- **Link:** {url}
-- **Code / data:**
-- **Read on:**
-
 ## One-sentence summary
 
 ## Problem and motivation
