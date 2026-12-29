@@ -166,6 +166,21 @@ def _sort_key(result: ScoreResult) -> tuple[int, str]:
     return (MODEL_ORDER.index(name) if name in MODEL_ORDER else len(MODEL_ORDER), name)
 
 
+def format_rmse(value: float) -> str:
+    """Fixed decimals scaled to magnitude: ``1035``, ``12.3``, ``2.70``."""
+    if abs(value) >= 100:
+        return f"{value:.0f}"
+    if abs(value) >= 10:
+        return f"{value:.1f}"
+    return f"{value:.2f}"
+
+
+def _format_cell(metric: str, value: float) -> str:
+    if np.isnan(value):
+        return "n/a"
+    return format_rmse(value) if metric == "rmse" else f"{value:.3f}"
+
+
 def render_scorecard(
     results: Sequence[ScoreResult],
     lead_days: Sequence[int] = (1, 3, 5, 7, 10),
@@ -174,7 +189,8 @@ def render_scorecard(
 ) -> str:
     """Markdown scorecard: per variable, an RMSE table and an ACC table.
 
-    Rows are models, columns are lead days. Missing leads show as ``–``.
+    Rows are models, columns are lead days. Missing leads show as ``–``;
+    undefined scores (NaN, e.g. climatology ACC) show as ``n/a``.
     """
     results = sorted(results, key=_sort_key)
     date = date or dt.date.today().isoformat()
@@ -195,7 +211,7 @@ def render_scorecard(
     sep = "|---|" + "---:|" * len(lead_days)
     for ch in channels:
         lines.append(f"## {ch}")
-        for metric, fmt in (("rmse", "{:.3g}"), ("acc", "{:.3f}")):
+        for metric in ("rmse", "acc"):
             lines += ["", f"**{metric.upper()}**", "", header, sep]
             for r in results:
                 cells = []
@@ -205,11 +221,17 @@ def render_scorecard(
                         val = getattr(r, metric)[
                             list(r.lead_hours).index(hours), r.channels.index(ch)
                         ]
-                        cells.append(fmt.format(val))
+                        cells.append(_format_cell(metric, val))
                     else:
                         cells.append("–")
                 lines.append(f"| {r.model} | " + " | ".join(cells) + " |")
         lines.append("")
     n_init = ", ".join(f"{r.model}: {r.n_init}" for r in results)
     lines += [f"Initialisations per model — {n_init}.", ""]
+    if any(np.isnan(r.acc).all() for r in results):
+        lines += [
+            "`n/a`: ACC is undefined for a forecast with zero anomaly everywhere"
+            " (the climatology baseline).",
+            "",
+        ]
     return "\n".join(lines)

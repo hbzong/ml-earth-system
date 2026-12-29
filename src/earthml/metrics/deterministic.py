@@ -10,7 +10,8 @@ Definitions:
 * ACC: for each time,
   ``sum(w f' o') / sqrt(sum(w f'^2) * sum(w o'^2))`` with anomalies
   ``f' = f - c``, ``o' = o - c`` relative to climatology ``c``; then averaged
-  over time.
+  over time. ACC is undefined (NaN) when either anomaly is zero everywhere,
+  e.g. for the climatology forecast itself.
 """
 
 from __future__ import annotations
@@ -85,7 +86,7 @@ def acc_per_time(
         lat: ``(lat,)``.
 
     Returns:
-        ``(time, ...)``.
+        ``(time, ...)``; NaN where a forecast or observed anomaly is zero everywhere.
     """
     _check_shapes(forecast, truth)
     _check_shapes(forecast, climatology)
@@ -93,7 +94,7 @@ def acc_per_time(
     oa = truth - climatology
     num = weighted_spatial_mean(fa * oa, lat)
     den = np.sqrt(weighted_spatial_mean(fa**2, lat) * weighted_spatial_mean(oa**2, lat))
-    return num / den
+    return np.divide(num, den, out=np.full_like(num, np.nan), where=den > 0)
 
 
 def acc(

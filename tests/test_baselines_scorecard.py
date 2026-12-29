@@ -8,6 +8,7 @@ from earthml.data.era5 import TIME_STEP, compute_climatology
 from earthml.metrics.deterministic import rmse
 from earthml.metrics.scorecard import (
     ScoreResult,
+    format_rmse,
     render_scorecard,
     score_forecaster,
     select_init_times,
@@ -80,5 +81,26 @@ def test_scorecard_json_and_render(tmp_path):
     assert "abc123" in text and "2026-01-01" in text
     assert "## z500" in text and "## t850" in text
     assert "| model | day 1 | day 3 | day 5 | day 7 | day 10 |" in text
-    assert "| persistence | 1 | 1 | 1 | 1 | 1 |" in text
+    assert "| persistence | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |" in text
     assert "| persistence | 0.900 |" in text
+
+
+def test_format_rmse():
+    assert [format_rmse(v) for v in (1035.4, 801.2, 12.34, 2.7, 0.931)] == [
+        "1035",
+        "801",
+        "12.3",
+        "2.70",
+        "0.93",
+    ]
+
+
+def test_scorecard_undefined_acc_shows_na():
+    leads = np.arange(1, 41) * 6
+    r = ScoreResult(
+        "climatology", ["z500"], leads, np.full((40, 1), 801.2), np.full((40, 1), np.nan), 10
+    )
+    text = render_scorecard([r], commit="abc123", date="2026-01-01")
+    assert "| climatology | 801 | 801 | 801 | 801 | 801 |" in text
+    assert "| climatology | n/a | n/a | n/a | n/a | n/a |" in text
+    assert "ACC is undefined" in text

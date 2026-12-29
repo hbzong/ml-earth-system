@@ -72,6 +72,16 @@ def test_acc_sign_and_scale_invariance(fields, lat, rng):
     np.testing.assert_allclose(acc(clim - anom, fields, clim, lat), -1.0)
 
 
+def test_acc_zero_anomaly_is_nan_without_warning(fields, lat, rng):
+    import warnings
+
+    clim = rng.standard_normal(fields.shape)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        a = acc_per_time(clim, fields, clim, lat)  # climatology forecast: zero anomaly
+    assert np.isnan(a).all()
+
+
 def test_acc_bounded(fields, lat, rng):
     clim = rng.standard_normal(fields.shape)
     fc = rng.standard_normal(fields.shape)

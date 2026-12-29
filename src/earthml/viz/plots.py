@@ -77,6 +77,8 @@ def plot_metric_vs_lead(
             continue
         days = r.lead_hours / 24
         values = getattr(r, metric)[:, r.channels.index(channel)]
+        if np.isnan(values).all():  # e.g. climatology ACC is undefined
+            continue
         color = model_color(r.model)
         ax.plot(days, values, color=color, linewidth=2, label=r.model)
         # Direct label at the line end; text stays in text ink, the dot carries identity.
