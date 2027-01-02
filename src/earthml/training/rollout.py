@@ -1,14 +1,13 @@
 """Autoregressive rollout and multi-step training loss.
 
-STUB — to be implemented by the repo owner.
+Design choices:
 
-Design questions to decide when implementing:
-
-* Feed predictions back with or without gradient through earlier steps
-  (full BPTT vs. detaching)?
-* Loss weighting: per variable, per lead step, and latitude weights
-  (``earthml.metrics.deterministic.latitude_weights``).
-* Curriculum: increase ``n_steps`` during training (GraphCast: 1 → 12 steps).
+* Gradients flow through every step (full backpropagation through time), so the
+  model is trained on its own, imperfect, inputs. Memory grows with ``n_steps``.
+* The loss is a latitude-weighted MSE in normalized units, with equal weight for
+  every variable and lead step.
+* ``n_steps`` is an argument, so a curriculum (GraphCast: 1 → 12 steps) can be
+  added later without changing these functions.
 """
 
 from __future__ import annotations
@@ -22,13 +21,23 @@ def rollout(model: nn.Module, x0: torch.Tensor, n_steps: int) -> torch.Tensor:
 
     Args:
         model: Maps ``(batch, history, channel, lat, lon)`` → ``(batch, channel, lat, lon)``.
-        x0: ``(batch, history, channel, lat, lon)`` normalized initial states.
+        x0: ``(batch, history, channel, lat, lon)`` normalized initial states,
+            oldest step first.
         n_steps: Number of 6 h steps to predict.
 
     Returns:
         ``(batch, n_steps, channel, lat, lon)`` normalized predictions.
     """
-    raise NotImplementedError("rollout — owner implements")
+    if n_steps < 1:
+        raise ValueError(f"n_steps must be at least 1, got {n_steps}")
+    window = x0
+    predictions = []
+    for _ in range(n_steps):
+        pred = model(window)
+        predictions.append(pred)
+        # Slide the input window: drop the oldest state, append the prediction.
+        window = torch.cat([window[:, 1:], pred.unsqueeze(1)], dim=1)
+    return torch.stack(predictions, dim=1)
 
 
 def rollout_loss(
@@ -50,4 +59,9 @@ def rollout_loss(
     Returns:
         Scalar loss tensor.
     """
-    raise NotImplementedError("rollout_loss — owner implements")
+    x, y = batch
+    if y.shape[1] < n_steps:
+        raise ValueError(f"n_steps={n_steps} but the batch has only {y.shape[1]} target steps")
+    squared_error = (rollout(model, x, n_steps) - y[:, :n_steps]) ** 2
+    # (lat,) → (lat, 1) broadcasts over longitude.
+    return torch.mean(squared_error * lat_weights[:, None])
